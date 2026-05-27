@@ -49,9 +49,14 @@ FAST_LIO_CONFIG_CONTAINER="${ROS2_WS_DIR}/install/fast_lio/share/fast_lio/config
 
 # FAST-LIO parameters
 FAST_LIO_IMU_TOPIC="/px4/imu"
-FAST_LIO_EXTRINSIC_T="[ -0.03, 0.0, 0.09 ]"
-#FAST_LIO_EXTRINSIC_T="[ -0.0, 0.0, 0.0 ]"
-FAST_LIO_EXTRINSIC_R="[0.000000, 0.965926, 0.258819, -1.000000, 0.000000, 0.000000, 0.000000, -0.258819, 0.965926]"
+# FAST_LIO_EXTRINSIC_T="[ -0.03, 0.0, 0.09 ]"
+# #FAST_LIO_EXTRINSIC_T="[ -0.0, 0.0, 0.0 ]"
+# FAST_LIO_EXTRINSIC_R="[0.000000, 0.965926, 0.258819, -1.000000, 0.000000, 0.000000, 0.000000, -0.258819, 0.965926]"
+
+FAST_LIO_EXTRINSIC_T="[ -2.20, -0.21, -3.07 ]"
+FAST_LIO_EXTRINSIC_R="[-0.618822, 0.055170, -0.783592,
+                         -0.280993, -0.947073, 0.155228,
+                         -0.733554, 0.316243, 0.601572]"
 
 # FAST_LIO_EXTRINSIC_R="[ 0., 0.9659258263, 0.2588190451,
 #                         1., 0., 0.,
@@ -116,13 +121,40 @@ LIDAR_IP=""
 
 if [[ -z "$BAG_FILE" ]]; then
   echo "Discovering network configuration on $INTERFACE..."
+
+  # Ensure interface is up and has IP configured
+  sudo ip link set "$INTERFACE" up 2>/dev/null || true
+  sleep 1
+
+  # Add default IP if not present (for compatibility with Livox radar default network)
+  if ! ip addr show dev "$INTERFACE" 2>/dev/null | grep -q "inet "; then
+    echo "No IPv4 address found, configuring 192.168.1.100/24..."
+    sudo ip addr add 192.168.1.100/24 dev "$INTERFACE" 2>/dev/null || true
+  fi
+
   HOST_IP=$(ip addr show dev "$INTERFACE" 2>/dev/null | grep "inet " | awk '{print $2}' | cut -d/ -f1)
-  LIDAR_IP=$(ip neigh show dev "$INTERFACE" 2>/dev/null | grep -v "INCOMPLETE" | grep -v "FAILED" | awk '{print $1}' | grep -v "\.255$" | head -1)
+
+  # Wait for radar to appear on network (up to 10 seconds)
+  echo "Waiting for radar to be discovered..."
+  for i in {1..10}; do
+    LIDAR_IP=$(ip neigh show dev "$INTERFACE" 2>/dev/null | grep -v "INCOMPLETE" | grep -v "FAILED" | awk '{print $1}' | grep -v "\.255$" | head -1)
+    if [[ -n "$LIDAR_IP" ]]; then
+      echo "Radar found: $LIDAR_IP"
+      break
+    fi
+    echo "Attempt $i/10: No radar found yet..."
+    sleep 1
+  done
 
   if [[ -z "$HOST_IP" || -z "$LIDAR_IP" ]]; then
     echo "ERROR: Could not discover IPs on $INTERFACE"
     echo "  HOST_IP=${HOST_IP:-<empty>}"
     echo "  LIDAR_IP=${LIDAR_IP:-<empty>}"
+    echo ""
+    echo "Troubleshooting:"
+    echo "  1. Ensure radar is powered on and connected to $INTERFACE"
+    echo "  2. Check network status: ip addr show $INTERFACE"
+    echo "  3. Check network neighbors: ip neigh show $INTERFACE"
     exit 1
   fi
   echo "LiDAR IP: $LIDAR_IP  Host IP: $HOST_IP"
@@ -167,7 +199,7 @@ fn_tmux_session_safe_start "$SESSION"
 echo "Starting PX4 connector..."
 fn_tmux_window_rename "$SESSION" "main" "px4-connector"
 
-px4_connector_cmd="docker run --rm --name px4-connector-jetson --net=host --ipc=host --privileged -e ROS_DOMAIN_ID=30 --cpuset-cpus=6,7 -e XRCE_DOMAIN_ID_OVERRIDE=30 -e RMW_IMPLEMENTATION=rmw_fastrtps_cpp -e WS_DIR=${ROS2_WS_DIR} -e MICRO_XRCE_DEVICE=${MICRO_XRCE_DEVICE:-/dev/ttyTHS1} -e MICRO_XRCE_BAUDRATE=${MICRO_XRCE_BAUDRATE:-921600} -e OUTPUT_MODE=${OUTPUT_MODE:-topic} -e IMU_OUTPUT_TOPIC=${IMU_OUTPUT_TOPIC:-/px4/imu} -e FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/fastdds.xml -v ${FASTDDS_PX4_CONFIG}:/etc/fastdds/fastdds.xml:ro -v ${SCRIPT_DIR}/config/px4-entrypoint.sh:/entrypoint.sh:ro --entrypoint bash ${PX4_IMAGE} /entrypoint.sh"
+px4_connector_cmd="docker run --rm --name px4-connector-jetson --net=host --ipc=host --privileged -e ROS_DOMAIN_ID=30 -e XRCE_DOMAIN_ID_OVERRIDE=30 -e RMW_IMPLEMENTATION=rmw_fastrtps_cpp -e WS_DIR=${ROS2_WS_DIR} -e MICRO_XRCE_DEVICE=${MICRO_XRCE_DEVICE:-/dev/ttyTHS1} -e MICRO_XRCE_BAUDRATE=${MICRO_XRCE_BAUDRATE:-921600} -e OUTPUT_MODE=${OUTPUT_MODE:-topic} -e IMU_OUTPUT_TOPIC=${IMU_OUTPUT_TOPIC:-/px4/imu} -e FASTRTPS_DEFAULT_PROFILES_FILE=/etc/fastdds/fastdds.xml -v ${FASTDDS_PX4_CONFIG}:/etc/fastdds/fastdds.xml:ro -v ${SCRIPT_DIR}/config/px4-entrypoint.sh:/entrypoint.sh:ro --entrypoint bash ${PX4_IMAGE} /entrypoint.sh"
 fn_tmux_pane_run "$SESSION" "px4-connector" "" "$px4_connector_cmd"
 
 # --- Window 2: LIO (Livox + FAST-LIO) ---------------------------------------

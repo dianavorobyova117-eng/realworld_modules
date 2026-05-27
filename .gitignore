@@ -20,3 +20,6 @@ vtol_deployment/data/*.txt
 *audit*
 engine-output/
 cache/
+USER_GUIDE.md
+QUICKREF.md
+.vscode/

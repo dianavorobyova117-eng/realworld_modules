@@ -57,9 +57,24 @@ fn_tmux_pane_run "$SESSION" "px4-connector" "" "$launch_cmd"
 
 # Window 2: Exec into px4-connector container with ROS env sourced
 shell_script="echo \"Waiting for px4-connector container...\" && \
-until CONTAINER_ID=\$(docker ps -q --filter ancestor=${IMAGE}); do sleep 1; done && \
-echo \"Attaching to container: \${CONTAINER_ID}\" && \
-docker exec -it \${CONTAINER_ID} bash -c 'source /opt/ros/humble/setup.bash && source ${ROS2_WS_DIR}/install/setup.bash && exec bash'"
+echo \"Looking for image: ${IMAGE}\" && \
+for i in {1..30}; do \
+  CONTAINER_ID=\$(docker ps -q --filter \"ancestor=${IMAGE}\" | head -1); \
+  if [[ -n \"\$CONTAINER_ID\" ]]; then \
+    echo \"Found container: \$CONTAINER_ID\"; \
+    break; \
+  fi; \
+  echo \"Waiting for container... (\$i/30)\"; \
+  sleep 1; \
+done && \
+if [[ -z \"\$CONTAINER_ID\" ]]; then \
+  echo \"ERROR: Container not found after 30 seconds\"; \
+  echo \"Running containers:\"; \
+  docker ps; \
+  exit 1; \
+fi && \
+echo \"Attaching to container: \$CONTAINER_ID\" && \
+docker exec -it \$CONTAINER_ID bash -c 'source /opt/ros/humble/setup.bash && source ${ROS2_WS_DIR}/install/setup.bash && echo \"ROS environment ready!\" && exec bash'"
 fn_tmux_window_create_and_run_bash "$SESSION" "px4-shell" "$shell_script"
 
 # Select px4-connector window
